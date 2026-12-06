@@ -36,4 +36,24 @@ object Notif {
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle("ADB পেয়ারিং").setContentText(msg).setAutoCancel(true).build())
     }
+
+    private fun pid(repo: String) = 2000 + (repo.hashCode() and 0xFFF)
+
+    /** "Kon APK install korbo?" notification: tap korle app khule list dekhay */
+    fun pick(ctx: Context, repo: String, n: Int) {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("pick", "APK নির্বাচন", NotificationManager.IMPORTANCE_HIGH))
+        val pi = PendingIntent.getActivity(
+            ctx, pid(repo), Intent(ctx, MainActivity::class.java).putExtra("pick", repo),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        nm.notify(pid(repo), Notification.Builder(ctx, "pick")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("কোন APK ইন্সটল করবেন?")
+            .setContentText("$repo — ${n}টি APK পাওয়া গেছে, বেছে নিন")
+            .setContentIntent(pi).setAutoCancel(true).build())
+    }
+
+    fun cancelPick(ctx: Context, repo: String) =
+        ctx.getSystemService(NotificationManager::class.java).cancel(pid(repo))
 }

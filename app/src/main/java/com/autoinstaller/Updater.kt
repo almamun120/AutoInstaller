@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.os.Build
 import androidx.work.Worker
 import androidx.work.WorkerParameters
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -54,6 +55,9 @@ object Updater {
             pr.msg?.let { return it }
             val latest = pr.latest ?: return "কোনো বিল্ড পাওয়া যায়নি"
 
+            // Ei build-er list age-i toiri, user-er bachai-er opekkhay
+            pendingJson(p, repo)?.let { if (it.optString("version") == latest.version) return pendingMsg(it) }
+
             // Notun build: age port pai kina dekhi (Wireless debugging off thakle download-i korbo na)
             val port = Mdns.find(ctx, "_adb-tls-connect._tcp.", 4000)
                 ?: p.getString("port", "")?.toIntOrNull()
@@ -61,29 +65,94 @@ object Updater {
 
             val apks = latest.download()
             val apk = pick(apks)
-                ?: return "ডিবাগ APK পাওয়া যায়নি (পাওয়া গেছে: ${apks.joinToString { it.name.substringAfterLast('/') }.ifEmpty { "কিছুই না" }})"
-
-            var out = Adb.get(ctx).install(apk.file, port)
-            if (out.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE")) {
-                val pkg = Regex("Existing package ([A-Za-z0-9_.]+) signatures").find(out)?.groupValues?.get(1)
-                // Nijeke uninstall korle process-i mere jabe, tai eta auto kora jay na
-                if (pkg == ctx.packageName)
-                    return "সিগনেচার মেলেনি: এই অ্যাপ নিজেকে আনইন্সটল করে আপডেট করতে পারে না। একবার হাতে আনইন্সটল করে নতুন APK ইন্সটল করুন"
-                if (pkg == null || !p.getBoolean("reinstall", false))
-                    return "সিগনেচার মেলেনি (${pkg ?: "?"})। 'আনইন্সটল করে ইন্সটল' অপশন চালু করলে পুরনোটি মুছে নতুন ইন্সটল হবে"
-                Adb.get(ctx).run("pm uninstall $pkg")
-                out = Adb.get(ctx).install(apk.file, port)
+            if (apk == null) {
+                // debug/release nam diye bujha gelo na: shob APK-er list user-ke dekhai
+                if (apks.isEmpty()) return "কোনো APK পাওয়া যায়নি"
+                savePending(p, repo, latest, apks)
+                Notif.pick(ctx, repo, apks.size)
+                return "${apks.size}টি APK পাওয়া গেছে, অ্যাপ খুলে বেছে নিন"
             }
-            if (out.contains("Success")) {
-                // etag shudhu success-er por save, nahole poroborti poll-e retry hobe na
-                p.edit().putString("last:$repo", latest.version).putString(latest.etagKey, latest.etag).apply()
-                "ইন্সটল হয়েছে ${latest.version.take(7)}"
-            } else "ইন্সটল ব্যর্থ: ${out.trim().take(200)}"
+            val err = doInstall(ctx, p, apk.file, port)
+            if (err != null) return err
+            // etag shudhu success-er por save, nahole poroborti poll-e retry hobe na
+            p.edit().putString("last:$repo", latest.version).putString(latest.etagKey, latest.etag)
+                .remove("pending:$repo").apply()
+            Notif.cancelPick(ctx, repo)
+            "ইন্সটল হয়েছে ${latest.version.take(7)}"
         } catch (e: Exception) { "ত্রুটি: ${e.message}" }
     }
 
-    private fun upToDate(p: SharedPreferences, repo: String) =
-        "আপ-টু-ডেট (${(p.getString("last:$repo", "") ?: "").take(7)})"
+    /** @return null = shofol, nahole error message */
+    private fun doInstall(ctx: Context, p: SharedPreferences, f: File, port: Int): String? {
+        var out = Adb.get(ctx).install(f, port)
+        if (out.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE")) {
+            val pkg = Regex("Existing package ([A-Za-z0-9_.]+) signatures").find(out)?.groupValues?.get(1)
+            // Nijeke uninstall korle process-i mere jabe, tai eta auto kora jay na
+            if (pkg == ctx.packageName)
+                return "সিগনেচার মেলেনি: এই অ্যাপ নিজেকে আনইন্সটল করে আপডেট করতে পারে না। একবার হাতে আনইন্সটল করে নতুন APK ইন্সটল করুন"
+            if (pkg == null || !p.getBoolean("reinstall", false))
+                return "সিগনেচার মেলেনি (${pkg ?: "?"})। 'আনইন্সটল করে ইন্সটল' অপশন চালু করলে পুরনোটি মুছে নতুন ইন্সটল হবে"
+            Adb.get(ctx).run("pm uninstall $pkg")
+            out = Adb.get(ctx).install(f, port)
+        }
+        return if (out.contains("Success")) null else "ইন্সটল ব্যর্থ: ${out.trim().take(200)}"
+    }
+
+    // ---------- User-er bachai (pending list) ----------
+    private fun pendingJson(p: SharedPreferences, repo: String): JSONObject? =
+        p.getString("pending:$repo", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
+
+    private fun pendingMsg(j: JSONObject) = "${j.getJSONArray("apks").length()}টি APK পাওয়া গেছে, অ্যাপ খুলে বেছে নিন"
+
+    private fun savePending(p: SharedPreferences, repo: String, latest: Latest, apks: List<Apk>) {
+        val arr = JSONArray()
+        apks.forEach { arr.put(JSONObject().put("name", it.name).put("path", it.file.absolutePath)) }
+        val j = JSONObject().put("version", latest.version).put("etagKey", latest.etagKey)
+            .put("etag", latest.etag).put("apks", arr)
+        // etag ekhoni save: nahole protit poll-e API abar dak porbe
+        p.edit().putString("pending:$repo", j.toString()).putString(latest.etagKey, latest.etag).apply()
+    }
+
+    fun pendingRepos(ctx: Context): List<String> {
+        val p = prefs(ctx)
+        return repos(ctx).filter { pendingJson(p, it) != null }
+    }
+
+    fun pendingItems(ctx: Context, repo: String): List<String> {
+        val a = pendingJson(prefs(ctx), repo)?.getJSONArray("apks") ?: return emptyList()
+        return (0 until a.length()).map {
+            val o = a.getJSONObject(it)
+            "${o.getString("name")} (${File(o.getString("path")).length() / 1024} KB)"
+        }
+    }
+
+    /** User list theke index bachar por install */
+    @Synchronized
+    fun installChosen(ctx: Context, repo: String, index: Int): String {
+        val p = prefs(ctx)
+        val j = pendingJson(p, repo) ?: return "অপেক্ষমাণ কোনো APK নেই"
+        return try {
+            val o = j.getJSONArray("apks").getJSONObject(index)
+            val f = File(o.getString("path"))
+            if (!f.exists()) {
+                p.edit().remove("pending:$repo").remove(j.getString("etagKey")).apply()
+                return "ফাইলটি আর নেই; পরের চেকে আবার নামানো হবে"
+            }
+            val port = Mdns.find(ctx, "_adb-tls-connect._tcp.", 4000)
+                ?: p.getString("port", "")?.toIntOrNull()
+                ?: return "Wireless debugging-এর পোর্ট পাওয়া যায়নি"
+            val err = doInstall(ctx, p, f, port)
+            if (err != null) return err
+            p.edit().putString("last:$repo", j.getString("version"))
+                .putString(j.getString("etagKey"), j.getString("etag")).remove("pending:$repo").apply()
+            Notif.cancelPick(ctx, repo)
+            "ইন্সটল হয়েছে: ${o.getString("name").substringAfterLast('/')}"
+        } catch (e: Exception) { "ত্রুটি: ${e.message}" }
+    }
+
+    private fun upToDate(p: SharedPreferences, repo: String): String =
+        pendingJson(p, repo)?.let { pendingMsg(it) }
+            ?: "আপ-টু-ডেট (${(p.getString("last:$repo", "") ?: "").take(7)})"
 
     // ---------- Source 1: latest-debug release ----------
     private fun probeRelease(ctx: Context, p: SharedPreferences, repo: String, token: String): Probe {
@@ -101,14 +170,16 @@ object Updater {
         val assets = (0 until arr.length()).map { arr.getJSONObject(it) }
             .filter { val n = it.getString("name"); n.endsWith(".apk", true) || n.endsWith(".zip", true) }
         if (assets.isEmpty()) return Probe(msg = "রিলিজে কোনো APK বা জিপ নেই")
-        // assets[0] noy: nam dekhe debug-ta nai
         val a = assets.firstOrNull { it.getString("name").contains("debug", true) } ?: assets[0]
         val version = rel.getString("name") + "@" + a.optString("updated_at")
         if (version == p.getString("last:$repo", "")) {
             p.edit().putString(ek, etag).apply(); return Probe(msg = upToDate(p, repo))
         }
+        // Debug nam-er asset na thakle shob asset-i nai (zip hole bhitore dekhbo)
+        val chosen = if (a.getString("name").contains("debug", true)) listOf(a) else assets
         return Probe(Latest(version, ek, etag) {
-            downloadApks(ctx, token, a.getString("url"), a.getString("name"), true)
+            val dir = freshDir(ctx, repo)
+            chosen.flatMap { downloadApks(token, it.getString("url"), it.getString("name"), true, dir) }
         })
     }
 
@@ -136,19 +207,22 @@ object Updater {
             p.edit().putString(ek, etag).apply(); return Probe(msg = upToDate(p, repo))
         }
         return Probe(Latest(version, ek, etag) {
-            var found = emptyList<Apk>()
-            // "debug" nam-er zip age; debug APK pelei thamo
+            val dir = freshDir(ctx, repo)
+            val found = ArrayList<Apk>()
+            // "debug" nam-er zip age; debug nam-er APK pelei thamo, nahole shob zip-er APK jora kori
             for (a in mine.sortedBy { if (it.getString("name").contains("debug", true)) 0 else 1 }) {
-                found = downloadApks(ctx, token, a.getString("archive_download_url"), a.getString("name"), false)
-                if (pick(found) != null) break
+                found += downloadApks(token, a.getString("archive_download_url"), a.getString("name"), false, dir)
+                if (found.any { it.name.contains("debug", true) }) break
             }
             found
         })
     }
 
     // ---------- Download + zip (nested zip shoho) ----------
-    private fun downloadApks(ctx: Context, token: String, url: String, name: String, octet: Boolean): List<Apk> {
-        val dir = File(ctx.cacheDir, "dl").apply { deleteRecursively(); mkdirs() }
+    private fun freshDir(ctx: Context, repo: String) =
+        File(ctx.cacheDir, "dl/" + repo.replace('/', '_')).apply { deleteRecursively(); mkdirs() }
+
+    private fun downloadApks(token: String, url: String, name: String, octet: Boolean, dir: File): List<Apk> {
         val d = open(url, token, octet)
         val code = d.responseCode
         val stream: InputStream = when {
@@ -186,7 +260,7 @@ object Updater {
         return res
     }
 
-    /** Debug APK bachai: nam-e "debug"; ek-adhik hole phone-er ABI milie; release/unsigned bad */
+    /** Nam dekhe nishchit hole-i auto: "debug" ache, ba release/unsigned bade ekmatro ekta. Nahole null (user bachbe) */
     private fun pick(apks: List<Apk>): Apk? {
         val dbg = apks.filter { it.name.contains("debug", true) }
         if (dbg.isNotEmpty()) {
@@ -194,6 +268,7 @@ object Updater {
             return dbg.firstOrNull { it.name.contains("universal", true) } ?: dbg.first()
         }
         return apks.singleOrNull { !it.name.contains("release", true) && !it.name.contains("unsigned", true) }
+            ?.takeIf { apks.size == 1 || apks.any { a -> a.name.contains("release", true) } }
     }
 
     private fun save(p: SharedPreferences, s: String): String {

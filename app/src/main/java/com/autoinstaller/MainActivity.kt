@@ -17,6 +17,7 @@ import androidx.work.*
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
+    private lateinit var pendingBox: LinearLayout
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -24,6 +25,8 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         val p = getSharedPreferences("cfg", Context.MODE_PRIVATE)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 80, 40, 40) }
+        pendingBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(pendingBox)
         fun field(hint: String, key: String, num: Boolean = false, multi: Boolean = false): EditText = EditText(this).apply {
             this.hint = hint; setText(p.getString(key, "")); if (num) inputType = InputType.TYPE_CLASS_NUMBER
             if (multi) { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE; minLines = 3; gravity = android.view.Gravity.TOP }
@@ -102,5 +105,39 @@ class MainActivity : Activity() {
         btn("কপি: পুরো লগ") { copy(res?.full, "build log") }
         logView = TextView(this).apply { setTextIsSelectable(true); textSize = 11f; root.addView(this) }
         setContentView(ScrollView(this).apply { addView(root) })
+    }
+
+    /** Je repo-te APK bachai baki, tar jonno button */
+    private fun refreshPending() {
+        pendingBox.removeAllViews()
+        for (repo in Updater.pendingRepos(this)) {
+            Button(this).apply {
+                text = "$repo — কোন APK ইন্সটল করবেন? বেছে নিন"
+                setOnClickListener { showPicker(repo) }
+                pendingBox.addView(this)
+            }
+        }
+    }
+
+    private fun showPicker(repo: String) {
+        val items = Updater.pendingItems(this, repo)
+        if (items.isEmpty()) { refreshPending(); return }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("$repo — ইন্সটল করার APK বেছে নিন")
+            .setItems(items.toTypedArray()) { _, i ->
+                status.text = "ইন্সটল চলছে..."
+                Thread {
+                    val r = Updater.installChosen(this, repo, i)
+                    runOnUiThread { status.text = r; refreshPending() }
+                }.start()
+            }
+            .setNegativeButton("বাতিল", null).show()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshPending()
+        // Notification tap korle shorashori list
+        intent.getStringExtra("pick")?.let { intent.removeExtra("pick"); showPicker(it) }
     }
 }
