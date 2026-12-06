@@ -22,34 +22,47 @@ object Updater {
         return c
     }
 
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("cfg", Context.MODE_PRIVATE)
+
+    /** Repo list: protit line-e (ba comma diye) ekta, owner/name akare */
+    fun repos(ctx: Context): List<String> =
+        (prefs(ctx).getString("repo", "") ?: "").split(Regex("[\\s,]+"))
+            .filter { it.contains('/') }.distinct()
+
     @Synchronized
     fun check(ctx: Context): String {
-        val p = ctx.getSharedPreferences("cfg", Context.MODE_PRIVATE)
-        val repo = p.getString("repo", "") ?: ""
+        val p = prefs(ctx)
+        val repos = repos(ctx)
+        if (repos.isEmpty()) return save(p, "রিপো দেওয়া হয়নি")
         val token = p.getString("token", "") ?: ""
-        if (repo.isEmpty()) return save(p, "রিপো দেওয়া হয়নি")
+        return save(p, repos.joinToString("\n") { r -> "$r: " + checkOne(ctx, p, r, token) })
+    }
+
+    private fun checkOne(ctx: Context, p: SharedPreferences, repo: String, token: String): String {
+        val lastKey = "last:$repo"
+        val etagKey = "etag:$repo"
         return try {
             val c = open("https://api.github.com/repos/$repo/releases/tags/latest-debug", token, false)
-            // ETag: kichu change na hole 304 ashe, ar GitHub rate limit-e gona hoy na
-            p.getString("etag", "")?.takeIf { it.isNotEmpty() }?.let { c.setRequestProperty("If-None-Match", it) }
+            // ETag: kichu change na hole 304 ashe, rate limit-e gona hoy na
+            p.getString(etagKey, "")?.takeIf { it.isNotEmpty() }?.let { c.setRequestProperty("If-None-Match", it) }
             when (c.responseCode) {
-                304 -> return save(p, "আপ-টু-ডেট (${p.getString("last", "")})")
-                404 -> return save(p, "latest-debug রিলিজ এখনো নেই")
-                !in 200..299 -> return save(p, "GitHub ত্রুটি ${c.responseCode}")
+                304 -> return "আপ-টু-ডেট (${(p.getString(lastKey, "") ?: "").take(7)})"
+                404 -> return "latest-debug রিলিজ এখনো নেই"
+                !in 200..299 -> return "GitHub ত্রুটি ${c.responseCode}"
             }
             val etag = c.getHeaderField("ETag") ?: ""
             val rel = JSONObject(c.inputStream.bufferedReader().readText())
             val sha = rel.getString("name")
-            if (sha == p.getString("last", "")) {
-                p.edit().putString("etag", etag).apply()
-                return save(p, "আপ-টু-ডেট ($sha)")
+            if (sha == p.getString(lastKey, "")) {
+                p.edit().putString(etagKey, etag).apply()
+                return "আপ-টু-ডেট (${sha.take(7)})"
             }
             // Notun build: age port pai kina dekhi (Wireless debugging off thakle download-i korbo na)
             val port = Mdns.find(ctx, "_adb-tls-connect._tcp.", 4000)
                 ?: p.getString("port", "")?.toIntOrNull()
-                ?: return save(p, "নতুন বিল্ড ($sha) আছে, কিন্তু Wireless debugging-এর পোর্ট পাওয়া যায়নি")
+                ?: return "নতুন বিল্ড (${sha.take(7)}) আছে, কিন্তু Wireless debugging-এর পোর্ট পাওয়া যায়নি"
             val assetUrl = rel.getJSONArray("assets").getJSONObject(0).getString("url")
-            val f = File(ctx.cacheDir, "update.apk")
+            val f = File(ctx.cacheDir, "update-${repo.replace('/', '_')}.apk")
             val d = open(assetUrl, token, true)
             val stream = if (d.responseCode in 301..308)
                 URL(d.getHeaderField("Location")).openConnection().getInputStream() // redirect: auth chhara
@@ -58,10 +71,10 @@ object Updater {
             val out = Adb.get(ctx).install(f, port)
             if (out.contains("Success")) {
                 // etag shudhu success-er por save, nahole poroborti poll-e retry hobe na
-                p.edit().putString("last", sha).putString("etag", etag).apply()
-                save(p, "ইন্সটল হয়েছে $sha")
-            } else save(p, "ইন্সটল ব্যর্থ: $out")
-        } catch (e: Exception) { save(p, "ত্রুটি: ${e.message}") }
+                p.edit().putString(lastKey, sha).putString(etagKey, etag).apply()
+                "ইন্সটল হয়েছে ${sha.take(7)}"
+            } else "ইন্সটল ব্যর্থ: ${out.trim().take(200)}"
+        } catch (e: Exception) { "ত্রুটি: ${e.message}" }
     }
 
     private fun save(p: SharedPreferences, s: String): String {

@@ -19,6 +19,7 @@ class WatchService : Service() {
         return Notification.Builder(this, "watch")
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setContentTitle("অটো ইন্সটলার চলছে").setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(open).setOngoing(true).build()
     }
 

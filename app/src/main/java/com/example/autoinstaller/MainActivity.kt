@@ -24,18 +24,26 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         val p = getSharedPreferences("cfg", Context.MODE_PRIVATE)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 80, 40, 40) }
-        fun field(hint: String, key: String, num: Boolean = false): EditText = EditText(this).apply {
+        fun field(hint: String, key: String, num: Boolean = false, multi: Boolean = false): EditText = EditText(this).apply {
             this.hint = hint; setText(p.getString(key, "")); if (num) inputType = InputType.TYPE_CLASS_NUMBER
+            if (multi) { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE; minLines = 3; gravity = android.view.Gravity.TOP }
             root.addView(this)
         }
         fun btn(t: String, on: () -> Unit) = Button(this).apply { text = t; setOnClickListener { on() }; root.addView(this) }
 
-        val repo = field("GitHub রিপো (owner/name)", "repo")
-        val token = field("টোকেন (প্রাইভেট রিপো হলে)", "token")
+        val repo = field("রিপো তালিকা — প্রতি লাইনে একটি (যেমন: myname/myapp)", "repo", multi = true)
+        val token = field("টোকেন (github_pat_...) — সব রিপোর জন্য একটাই", "token")
         val port = field("কানেক্ট পোর্ট (ঐচ্ছিক, অ্যাপ নিজে খুঁজে নেবে)", "port", true)
 
+        val spinner = Spinner(this)
+        fun refreshRepos() {
+            val sel = spinner.selectedItem as? String
+            val l = Updater.repos(this)
+            spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, l)
+            sel?.let { s -> l.indexOf(s).takeIf { it >= 0 }?.let { spinner.setSelection(it) } }
+        }
         fun saveAll() = p.edit().putString("repo", repo.text.toString().trim())
-            .putString("token", token.text.toString().trim()).putString("port", port.text.toString().trim()).apply()
+            .putString("token", token.text.toString().trim()).putString("port", port.text.toString().trim()).apply().also { refreshRepos() }
 
         btn("১) পেয়ার করুন (কোড নোটিফিকেশনে লিখুন)") {
             saveAll()
@@ -71,11 +79,15 @@ class MainActivity : Activity() {
             getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(label, t))
             Toast.makeText(this, "কপি হয়েছে (${t.length} অক্ষর)", Toast.LENGTH_SHORT).show()
         }
+        TextView(this).apply { text = "বিল্ড লগের জন্য রিপো বেছে নিন"; root.addView(this) }
+        refreshRepos()
+        root.addView(spinner)
         btn("বিল্ড লগ আনুন (শেষ রান ব্যর্থ হলে)") {
             saveAll()
             status.text = "লগ নামানো হচ্ছে..."
+            val sel = spinner.selectedItem as? String ?: ""
             Thread {
-                val r = BuildLog.fetch(this)
+                val r = BuildLog.fetch(this, sel)
                 res = r
                 runOnUiThread { status.text = r.info; logView.text = r.errors }
             }.start()

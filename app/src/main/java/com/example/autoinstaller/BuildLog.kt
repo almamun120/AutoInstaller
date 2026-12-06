@@ -9,9 +9,8 @@ import java.util.zip.ZipInputStream
 object BuildLog {
     class Result(val info: String, val errors: String = "", val full: String = "")
 
-    fun fetch(ctx: Context): Result {
+    fun fetch(ctx: Context, repo: String): Result {
         val p = ctx.getSharedPreferences("cfg", Context.MODE_PRIVATE)
-        val repo = p.getString("repo", "") ?: ""
         val token = p.getString("token", "") ?: ""
         if (repo.isEmpty()) return Result("রিপো দেওয়া হয়নি")
         if (token.isEmpty()) return Result("লগ নামাতে টোকেন লাগবে (Actions: Read অনুমতিসহ)")
