@@ -1,4 +1,4 @@
-package com.example.autoinstaller
+package com.autoinstaller
 
 import android.Manifest
 import android.app.Activity
@@ -35,6 +35,12 @@ class MainActivity : Activity() {
         val token = field("টোকেন (github_pat_...) — সব রিপোর জন্য একটাই", "token")
         val port = field("কানেক্ট পোর্ট (ঐচ্ছিক, অ্যাপ নিজে খুঁজে নেবে)", "port", true)
 
+        CheckBox(this).apply {
+            text = "সিগনেচার না মিললে আনইন্সটল করে ইন্সটল করুন (ঐ অ্যাপের সব ডেটা মুছে যাবে)"
+            isChecked = p.getBoolean("reinstall", false)
+            setOnCheckedChangeListener { _, v -> p.edit().putBoolean("reinstall", v).apply() }
+            root.addView(this)
+        }
         val spinner = Spinner(this)
         fun refreshRepos() {
             val sel = spinner.selectedItem as? String

@@ -1,4 +1,4 @@
-package com.example.autoinstaller
+package com.autoinstaller
 
 import android.content.Context
 import android.content.SharedPreferences
@@ -68,7 +68,17 @@ object Updater {
                 URL(d.getHeaderField("Location")).openConnection().getInputStream() // redirect: auth chhara
             else d.inputStream
             stream.use { i -> f.outputStream().use { i.copyTo(it) } }
-            val out = Adb.get(ctx).install(f, port)
+            var out = Adb.get(ctx).install(f, port)
+            if (out.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE")) {
+                val pkg = Regex("Existing package ([A-Za-z0-9_.]+) signatures").find(out)?.groupValues?.get(1)
+                // Nijeke uninstall korle process-i mere jabe, tai eta auto kora jay na
+                if (pkg == ctx.packageName)
+                    return "সিগনেচার মেলেনি: এই অ্যাপ নিজেকে আনইন্সটল করে আপডেট করতে পারে না। একবার হাতে আনইন্সটল করে নতুন APK ইন্সটল করুন"
+                if (pkg == null || !p.getBoolean("reinstall", false))
+                    return "সিগনেচার মেলেনি (${pkg ?: "?"})। 'আনইন্সটল করে ইন্সটল' অপশন চালু করলে পুরনোটি মুছে নতুন ইন্সটল হবে"
+                Adb.get(ctx).run("pm uninstall $pkg")
+                out = Adb.get(ctx).install(f, port)
+            }
             if (out.contains("Success")) {
                 // etag shudhu success-er por save, nahole poroborti poll-e retry hobe na
                 p.edit().putString(lastKey, sha).putString(etagKey, etag).apply()

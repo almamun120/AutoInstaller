@@ -1,4 +1,4 @@
-package com.example.autoinstaller
+package com.autoinstaller
 
 import android.content.Context
 import android.os.Build
@@ -56,6 +56,14 @@ class Adb private constructor(ctx: Context) : AbsAdbConnectionManager() {
         val o = s.openOutputStream()
         apk.inputStream().use { it.copyTo(o) }
         o.flush()
+        val out = s.openInputStream().bufferedReader().readText()
+        s.close()
+        return out
+    }
+
+    /** Shell command chalay (exec), output ferot dey */
+    fun run(cmd: String): String {
+        val s = openStream("exec:$cmd")
         val out = s.openInputStream().bufferedReader().readText()
         s.close()
         return out

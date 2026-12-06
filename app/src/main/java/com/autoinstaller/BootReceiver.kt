@@ -1,4 +1,4 @@
-package com.example.autoinstaller
+package com.autoinstaller
 
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -7,6 +7,6 @@ import android.content.Intent
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         if (c.getSharedPreferences("cfg", Context.MODE_PRIVATE).getBoolean("watch", false))
-            c.startForegroundService(Intent(c, WatchService::class.java))
+            try { c.startForegroundService(Intent(c, WatchService::class.java)) } catch (_: Exception) {}
     }
 }

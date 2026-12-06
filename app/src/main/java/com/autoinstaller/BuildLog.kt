@@ -1,4 +1,4 @@
-package com.example.autoinstaller
+package com.autoinstaller
 
 import android.content.Context
 import org.json.JSONObject
