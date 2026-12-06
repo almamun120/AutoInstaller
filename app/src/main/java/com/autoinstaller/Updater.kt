@@ -232,7 +232,7 @@ object Updater {
         }
         return stream.use { s ->
             if (name.endsWith(".apk", true)) {
-                val f = File.createTempFile("a", ".apk", dir)
+                val f = File.createTempFile("apk_", ".apk", dir)
                 f.outputStream().use { s.copyTo(it) }
                 listOf(Apk(name, f))
             } else extractApks(s, dir, "$name/", 0)
@@ -247,7 +247,7 @@ object Updater {
                 val n = e.name
                 if (!e.isDirectory) {
                     if (n.endsWith(".apk", true)) {
-                        val f = File.createTempFile("a", ".apk", dir)
+                        val f = File.createTempFile("apk_", ".apk", dir)
                         f.outputStream().use { z.copyTo(it) }
                         res.add(Apk(prefix + n, f))
                     } else if (n.endsWith(".zip", true) && depth < 2) {
