@@ -26,7 +26,7 @@ object Mdns {
         }
         nsd.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, disc)
         latch.await(timeoutMs, TimeUnit.MILLISECONDS)
-        try { nsd.stopServiceDiscovery(disc) } catch (_: Exception) {}
+        try { nsd.stopServiceDiscovery(disc) } catch (ignored: Exception) {}
         return port
     }
 }

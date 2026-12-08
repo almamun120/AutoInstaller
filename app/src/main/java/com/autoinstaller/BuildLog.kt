@@ -12,7 +12,7 @@ object BuildLog {
     fun fetch(ctx: Context, repo: String): Result {
         val p = ctx.getSharedPreferences("cfg", Context.MODE_PRIVATE)
         val token = p.getString("token", "") ?: ""
-        if (repo.isEmpty()) return Result("রিপো দেওয়া হয়নি")
+        if (repo.isEmpty()) return Result("কোনো রিপো বেছে নেওয়া হয়নি")
         if (token.isEmpty()) return Result("লগ নামাতে টোকেন লাগবে (Actions: Read অনুমতিসহ)")
         return try {
             val runs = JSONObject(

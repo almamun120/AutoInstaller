@@ -34,7 +34,7 @@ class WatchService : Service() {
                 while (running) {
                     val s = Updater.check(this)
                     nm.notify(1, build(s))
-                    try { Thread.sleep(60_000) } catch (_: InterruptedException) {}
+                    try { Thread.sleep(60_000) } catch (ignored: InterruptedException) {}
                 }
             }.start()
         }

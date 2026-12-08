@@ -56,4 +56,18 @@ object Notif {
 
     fun cancelPick(ctx: Context, repo: String) =
         ctx.getSystemService(NotificationManager::class.java).cancel(pid(repo))
+
+    /** Download/install progress notification (id 3) */
+    fun progress(ctx: Context, repo: String, stage: String, pct: Int) {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("progress", "অগ্রগতি", NotificationManager.IMPORTANCE_LOW))
+        nm.notify(3, Notification.Builder(ctx, "progress")
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle(stage).setContentText(repo)
+            .setProgress(100, pct.coerceAtLeast(0), pct < 0)
+            .setOngoing(true).setOnlyAlertOnce(true).build())
+    }
+
+    fun clearProgress(ctx: Context) =
+        ctx.getSystemService(NotificationManager::class.java).cancel(3)
 }

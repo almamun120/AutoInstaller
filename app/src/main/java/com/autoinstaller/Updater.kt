@@ -9,6 +9,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.FilterInputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -42,7 +43,7 @@ object Updater {
     fun check(ctx: Context): String {
         val p = prefs(ctx)
         val repos = repos(ctx)
-        if (repos.isEmpty()) return save(p, "রিপো দেওয়া হয়নি")
+        if (repos.isEmpty()) return save(p, "কোনো রিপো বেছে নেওয়া হয়নি")
         val token = p.getString("token", "") ?: ""
         return save(p, repos.joinToString("\n") { r -> "$r: " + checkOne(ctx, p, r, token) })
     }
@@ -58,10 +59,8 @@ object Updater {
             // Ei build-er list age-i toiri, user-er bachai-er opekkhay
             pendingJson(p, repo)?.let { if (it.optString("version") == latest.version) return pendingMsg(it) }
 
-            // Notun build: age port pai kina dekhi (Wireless debugging off thakle download-i korbo na)
-            val port = Mdns.find(ctx, "_adb-tls-connect._tcp.", 4000)
-                ?: p.getString("port", "")?.toIntOrNull()
-                ?: return "নতুন বিল্ড (${latest.version.take(7)}) আছে, কিন্তু Wireless debugging-এর পোর্ট পাওয়া যায়নি"
+            // Notun build: age ADB connection nishchit kori (ADB na thakle download-i korbo na)
+            Adb.get(ctx).ensure(ctx)?.let { return "নতুন বিল্ড (${latest.version.take(7)}) আছে, কিন্তু ADB সংযোগ হয়নি: $it" }
 
             val apks = latest.download()
             val apk = pick(apks)
@@ -72,19 +71,20 @@ object Updater {
                 Notif.pick(ctx, repo, apks.size)
                 return "${apks.size}টি APK পাওয়া গেছে, অ্যাপ খুলে বেছে নিন"
             }
-            val err = doInstall(ctx, p, apk.file, port)
+            val err = doInstall(ctx, p, repo, apk.file)
             if (err != null) return err
             // etag shudhu success-er por save, nahole poroborti poll-e retry hobe na
             p.edit().putString("last:$repo", latest.version).putString(latest.etagKey, latest.etag)
                 .remove("pending:$repo").apply()
             Notif.cancelPick(ctx, repo)
             "ইন্সটল হয়েছে ${latest.version.take(7)}"
-        } catch (e: Exception) { "ত্রুটি: ${e.message}" }
+        } catch (e: Exception) { "ত্রুটি: ${e.message}" } finally { Progress.done(ctx) }
     }
 
     /** @return null = shofol, nahole error message */
-    private fun doInstall(ctx: Context, p: SharedPreferences, f: File, port: Int): String? {
-        var out = Adb.get(ctx).install(f, port)
+    private fun doInstall(ctx: Context, p: SharedPreferences, repo: String, f: File): String? {
+        val report = { pct: Int -> Progress.report(ctx, repo, if (pct < 0) "ইন্সটল চূড়ান্ত হচ্ছে" else "ইন্সটল হচ্ছে", pct) }
+        var out = Adb.get(ctx).install(f, report)
         if (out.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE")) {
             val pkg = Regex("Existing package ([A-Za-z0-9_.]+) signatures").find(out)?.groupValues?.get(1)
             // Nijeke uninstall korle process-i mere jabe, tai eta auto kora jay na
@@ -93,7 +93,7 @@ object Updater {
             if (pkg == null || !p.getBoolean("reinstall", false))
                 return "সিগনেচার মেলেনি (${pkg ?: "?"})। 'আনইন্সটল করে ইন্সটল' অপশন চালু করলে পুরনোটি মুছে নতুন ইন্সটল হবে"
             Adb.get(ctx).run("pm uninstall $pkg")
-            out = Adb.get(ctx).install(f, port)
+            out = Adb.get(ctx).install(f, report)
         }
         return if (out.contains("Success")) null else "ইন্সটল ব্যর্থ: ${out.trim().take(200)}"
     }
@@ -138,16 +138,14 @@ object Updater {
                 p.edit().remove("pending:$repo").remove(j.getString("etagKey")).apply()
                 return "ফাইলটি আর নেই; পরের চেকে আবার নামানো হবে"
             }
-            val port = Mdns.find(ctx, "_adb-tls-connect._tcp.", 4000)
-                ?: p.getString("port", "")?.toIntOrNull()
-                ?: return "Wireless debugging-এর পোর্ট পাওয়া যায়নি"
-            val err = doInstall(ctx, p, f, port)
+            Adb.get(ctx).ensure(ctx)?.let { return "ADB সংযোগ হয়নি: $it" }
+            val err = doInstall(ctx, p, repo, f)
             if (err != null) return err
             p.edit().putString("last:$repo", j.getString("version"))
                 .putString(j.getString("etagKey"), j.getString("etag")).remove("pending:$repo").apply()
             Notif.cancelPick(ctx, repo)
             "ইন্সটল হয়েছে: ${o.getString("name").substringAfterLast('/')}"
-        } catch (e: Exception) { "ত্রুটি: ${e.message}" }
+        } catch (e: Exception) { "ত্রুটি: ${e.message}" } finally { Progress.done(ctx) }
     }
 
     private fun upToDate(p: SharedPreferences, repo: String): String =
@@ -179,7 +177,8 @@ object Updater {
         val chosen = if (a.getString("name").contains("debug", true)) listOf(a) else assets
         return Probe(Latest(version, ek, etag) {
             val dir = freshDir(ctx, repo)
-            chosen.flatMap { downloadApks(token, it.getString("url"), it.getString("name"), true, dir) }
+            val rep = { pct: Int -> Progress.report(ctx, repo, "ডাউনলোড হচ্ছে", pct) }
+            chosen.flatMap { downloadApks(token, it.getString("url"), it.getString("name"), true, dir, rep) }
         })
     }
 
@@ -209,9 +208,10 @@ object Updater {
         return Probe(Latest(version, ek, etag) {
             val dir = freshDir(ctx, repo)
             val found = ArrayList<Apk>()
+            val rep = { pct: Int -> Progress.report(ctx, repo, "ডাউনলোড হচ্ছে", pct) }
             // "debug" nam-er zip age; debug nam-er APK pelei thamo, nahole shob zip-er APK jora kori
             for (a in mine.sortedBy { if (it.getString("name").contains("debug", true)) 0 else 1 }) {
-                found += downloadApks(token, a.getString("archive_download_url"), a.getString("name"), false, dir)
+                found += downloadApks(token, a.getString("archive_download_url"), a.getString("name"), false, dir, rep)
                 if (found.any { it.name.contains("debug", true) }) break
             }
             found
@@ -222,14 +222,30 @@ object Updater {
     private fun freshDir(ctx: Context, repo: String) =
         File(ctx.cacheDir, "dl/" + repo.replace('/', '_')).apply { deleteRecursively(); mkdirs() }
 
-    private fun downloadApks(token: String, url: String, name: String, octet: Boolean, dir: File): List<Apk> {
+    /** Pora bytes gune % janay (Content-Length na thakle -1) */
+    private class ProgressStream(s: InputStream, private val total: Long, private val cb: (Int) -> Unit) : FilterInputStream(s) {
+        private var done = 0L
+        private var last = -2
+        private fun add(n: Int) {
+            if (n <= 0) return
+            done += n
+            val pct = if (total > 0) (done * 100 / total).toInt().coerceAtMost(100) else -1
+            if (pct != last) { last = pct; cb(pct) }
+        }
+        override fun read(): Int { val b = super.read(); if (b >= 0) add(1); return b }
+        override fun read(b: ByteArray, off: Int, len: Int): Int { val n = super.read(b, off, len); add(n); return n }
+    }
+
+    private fun downloadApks(token: String, url: String, name: String, octet: Boolean, dir: File, onPct: (Int) -> Unit): List<Apk> {
+        onPct(0)
         val d = open(url, token, octet)
         val code = d.responseCode
-        val stream: InputStream = when {
-            code in 301..308 -> URL(d.getHeaderField("Location")).openConnection().getInputStream() // redirect: auth chhara
-            code in 200..299 -> d.inputStream
+        val conn: HttpURLConnection = when {
+            code in 301..308 -> URL(d.getHeaderField("Location")).openConnection() as HttpURLConnection // redirect: auth chhara
+            code in 200..299 -> d
             else -> throw Exception("ডাউনলোড ব্যর্থ ($code)")
         }
+        val stream: InputStream = ProgressStream(conn.inputStream, conn.contentLengthLong, onPct)
         return stream.use { s ->
             if (name.endsWith(".apk", true)) {
                 val f = File.createTempFile("apk_", ".apk", dir)
